@@ -17,6 +17,11 @@
 
 #pragma once
 
+#include <type_traits>
+
+// Lets the firmware check at compile time that it has the GCC 15+ fix in setCode() below
+#define EXPECTED_ERROR_KEEPS_VALUE_ZEROED 1
+
 struct unexpected_t {};
 
 enum class UnexpectedCode : char {
@@ -50,11 +55,11 @@ struct expected {
 	// COPIED by assignment - an invalidated sensor could print a garbage float
 	// through showInfo. Code aliases byte 0, so Unknown stays Unknown.
 	constexpr expected(const unexpected_t&) : Valid(false), Value{} {
-		Code = UnexpectedCode::Unknown;
+		setCode(UnexpectedCode::Unknown);
 	}
 
 	constexpr expected(UnexpectedCode code) : Valid(false), Value{} {
-		Code = code;
+		setCode(code);
 	}
 
 	// Implicit constructor to convert from TValue (for valid values, so an expected<T> behaves like a T)
@@ -87,6 +92,19 @@ struct expected {
 
 		// Both are guaranteed valid - simply compare values
 		return Value == other.Value;
+	}
+
+private:
+	// Not a plain "Code = code": that makes Code the active member of the union, which ends the
+	// lifetime of Value. GCC 15 then drops the zeroing of Value as a dead store, and the other
+	// bytes are stale again. Writing the byte into Value keeps Value, zeroed, as the active member.
+	constexpr void setCode(UnexpectedCode code) {
+		if (std::is_constant_evaluated()) {
+			Code = code;
+		} else {
+			static_assert(sizeof(UnexpectedCode) <= sizeof(TValue));
+			__builtin_memcpy(static_cast<void*>(&Value), &code, sizeof(code));
+		}
 	}
 };
 
